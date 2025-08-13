@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Enhanced WebXR PMR - Progressive Muscle Relaxation</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+    
+    #overlay {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: rgba(255, 255, 255, 0.9);
+      z-index: 1;
+      text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.7);
+    }
+    
+    #start-button {
+      padding: 15px 30px;
+      font-size: 20px;
+      background: rgba(255, 255, 255, 0.1);
+      color: rgba(255, 255, 255, 0.9);
+      border: none;
+      border-radius: 30px;
+      box-shadow: 0 8px 32px rgba(31, 38, 135, 0.15);
+      cursor: pointer;
+      transition: 0.3s;
+      backdrop-filter: blur(10px);
+    }
+    
+    #start-button:hover {
+      background: rgba(255, 255, 255, 0.2);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 12px rgba(0, 0, 0, 0.3);
+    }
+    
+    #status {
+      margin-top: 15px;
+      font-size: 22px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.1);
+      padding: 12px 18px;
+      border-radius: 15px;
+      display: none;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 32px rgba(31, 38, 135, 0.15);
+      line-height: 1.4;
+      max-width: 300px;
+    }
+    
+    #progress-indicator {
+      position: absolute;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 250px;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 6px;
+      overflow: hidden;
+      display: none;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+      backdrop-filter: blur(10px);
+    }
+    
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #a3ddff, #c4f0ff);
+      border-radius: 6px;
+      transition: width 0.3s ease;
+    }
+    
+    #phase-name {
+      position: absolute;
+      bottom: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 28px;
+      font-weight: 300;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+      display: none;
+      text-align: center;
+    }
+    
+    #timer-display {
+      position: absolute;
+      bottom: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 255, 255, 0.8);
+      font-size: 18px;
+      font-weight: 400;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      display: none;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="overlay">
+    <button id="start-button">Start AR PMR Session</button>
+    <div id="status"></div>
+  </div>
+  <div id="progress-indicator"><div id="progress-bar"></div></div>
+  <div id="phase-name"></div>
+  <div id="timer-display"></div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.150.1/build/three.module.js';
+
+    let camera, scene, renderer;
+    let sessionStartTime = 0;
+    const clock = new THREE.Clock();
+    let currentStep = 0;
+    let stepStartTime = 0;
+    let cyclePhase = 'instruction';
+    let muscleGroups = {};
+    let sessionActive = true;
+    let isSessionEnding = false;
+
+    // Visual elements
+    let particles, particleMaterial;
+    let glowMesh, glowMaterial;
+    let bodyGroup;
+    
+    // Particle constants
+    const particleCount = 1000;
+    const particleRadius = 6;
+
+    // PMR configuration with enhanced colors
+    const pmrSteps = [
+      {
+        name: "Hands & Arms",
+        instruction: "Make tight fists and tense your arms",
+        groups: ['leftHand', 'rightHand', 'leftArm', 'rightArm'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0xa3ddff,
+        glowColor: '#a3ddff'
+      },
+      {
+        name: "Face & Jaw", 
+        instruction: "Scrunch your face and clench your jaw",
+        groups: ['head'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0xc4f0ff,
+        glowColor: '#c4f0ff'
+      },
+      {
+        name: "Shoulders & Neck",
+        instruction: "Lift shoulders toward your ears",
+        groups: ['shoulders', 'neck'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0xd1e8ff,
+        glowColor: '#d1e8ff'
+      },
+      {
+        name: "Chest & Back",
+        instruction: "Take a deep breath and arch your back slightly",
+        groups: ['chest'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0xb8e6ff,
+        glowColor: '#b8e6ff'
+      },
+      {
+        name: "Stomach",
+        instruction: "Tighten your abdominal muscles",
+        groups: ['abdomen'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0xa8d8ff,
+        glowColor: '#a8d8ff'
+      },
+      {
+        name: "Legs & Feet",
+        instruction: "Point your toes upward and tense your legs",
+        groups: ['leftLeg', 'rightLeg', 'leftFoot', 'rightFoot'],
+        tenseDuration: 7,
+        relaxDuration: 10,
+        color: 0x9ed4ff,
+        glowColor: '#9ed4ff'
+      }
+    ];
+
+    init();
+
+    function init(){
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.01, 50);
+      renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+      renderer.setClearColor(0x000000, 0);
+      document.body.appendChild(renderer.domElement);
+
+      // Enhanced lighting
+      scene.add(new THREE.AmbientLight(0x404040, 1.2));
+      const light = new THREE.DirectionalLight(0xffffff, 0.8);
+      light.position.set(0.5, 1, 0.5);
+      scene.add(light);
+
+      document.getElementById('start-button').addEventListener('click', startXR);
+      
+      // Handle window resize
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+    }
+
+    async function startXR(){
+      if(!navigator.xr){ alert('WebXR not supported'); return; }
+      const supported = await navigator.xr.isSessionSupported('immersive-ar');
+      if(!supported){ alert('AR not supported'); return; }
+
+      const session = await navigator.xr.requestSession('immersive-ar', {
+        optionalFeatures: ['dom-overlay', 'light-estimation'],
+        domOverlay: { root: document.body }
+      });
+
+      // Handle session ending gracefully
+      session.addEventListener('end', () => {
+        if (isSessionEnding) {
+          document.getElementById('start-button').style.display = 'block';
+          document.getElementById('status').style.display = 'none';
+          document.getElementById('progress-indicator').style.display = 'none';
+          document.getElementById('phase-name').style.display = 'none';
+          document.getElementById('timer-display').style.display = 'none';
+        }
+      });
+
+      onSessionStarted(session);
+    }
+
+    function onSessionStarted(session){
+      renderer.xr.setReferenceSpaceType('local');
+      renderer.xr.setSession(session);
+      
+      document.getElementById('start-button').style.display = 'none';
+      document.getElementById('status').style.display = 'block';
+      document.getElementById('progress-indicator').style.display = 'block';
+      document.getElementById('phase-name').style.display = 'block';
+      document.getElementById('timer-display').style.display = 'block';
+      
+      sessionStartTime = clock.getElapsedTime();
+      stepStartTime = sessionStartTime;
+      
+      createEnhancedBodyVisualization();
+      createEnhancedGlow();
+      createAmbientParticles();
+      
+      renderer.setAnimationLoop(render);
+    }
+
+    function createEnhancedGlow(){
+      const glowGeometry = new THREE.CircleGeometry(1.5, 64);
+      glowMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          time: { value: 0 },
+          color: { value: new THREE.Color(0xa3ddff) },
+          intensity: { value: 0.6 },
+          phase: { value: 0 }
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float time;
+          uniform vec3 color;
+          uniform float intensity;
+          uniform float phase;
+          varying vec2 vUv;
+          
+          void main() {
+            vec2 center = vec2(0.5, 0.5);
+            float dist = length(vUv - center) * 2.0;
+            
+            // Create multiple rings for depth
+            float ring1 = smoothstep(0.8, 0.0, dist) * intensity;
+            float ring2 = smoothstep(1.2, 0.4, dist) * intensity * 0.5;
+            float ring3 = smoothstep(1.6, 0.8, dist) * intensity * 0.3;
+            
+            float alpha = ring1 + ring2 + ring3;
+            
+            // Enhanced pulse effect based on PMR phase
+            float pulse = 0.6 + 0.4 * sin(time * (2.0 + phase));
+            alpha *= pulse;
+            
+            // Color variation
+            vec3 finalColor = color;
+            finalColor += vec3(
+              0.1 * sin(time + vUv.x * 4.0), 
+              0.1 * sin(time * 1.3 + vUv.y * 4.0), 
+              0.15 * sin(time * 0.7 + dist * 6.0)
+            );
+            
+            gl_FragColor = vec4(finalColor, alpha);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide
+      });
+      
+      glowMesh = new THREE.Mesh(glowGeometry, glowMaterial);
+      glowMesh.position.set(0, 0, -4);
+      scene.add(glowMesh);
+    }
+
+    function createAmbientParticles(){
+      const geo = new THREE.BufferGeometry();
+      const pos = [], col = [], siz = [], alp = [], turb = [], mult = [];
+      
+      for(let i = 0; i < particleCount; i++){
+        const t = Math.random() * Math.PI * 2;
+        const p = Math.acos(2 * Math.random() - 1);
+        const r = Math.pow(Math.random(), 0.6) * particleRadius;
+        
+        const x = r * Math.sin(p) * Math.cos(t);
+        const y = r * Math.sin(p) * Math.sin(t); 
+        const z = r * Math.cos(p) * 0.8;
+        pos.push(x, y, z);
+
+        // Enhanced color palette
+        const c = new THREE.Color();
+        const hue = 190 + Math.random() * 70; // Blue to light blue range
+        const sat = 0.6 + Math.random() * 0.4;
+        const light = 0.5 + Math.random() * 0.5;
+        c.setHSL(hue / 360, sat, light);
+        col.push(c.r, c.g, c.b);
+
+        siz.push(0.2 + Math.random() * 0.4);
+        mult.push(0.8 + Math.random() * 1.5);
+        alp.push(0.3 + Math.random() * 0.7);
+        turb.push(Math.random() * 2);
+      }
+      
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('customColor', new THREE.Float32BufferAttribute(col, 3));
+      geo.setAttribute('size', new THREE.Float32BufferAttribute(siz, 1));
+      geo.setAttribute('alpha', new THREE.Float32BufferAttribute(alp, 1));
+      geo.setAttribute('turbulence', new THREE.Float32BufferAttribute(turb, 1));
+      geo.setAttribute('sizeMultiplier', new THREE.Float32BufferAttribute(mult, 1));
+
+      particleMaterial = new THREE.ShaderMaterial({
+        uniforms: { 
+          pointTexture: { value: new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/spark1.png') },
+          time: { value: 0 }, 
+          tensionFactor: { value: 0 }, 
+          relaxationFactor: { value: 0 },
+          phaseIntensity: { value: 0 }
+        },
+        vertexShader: `
+          attribute float size;
+          attribute vec3 customColor;
+          attribute float alpha;
+          attribute float turbulence;
+          attribute float sizeMultiplier;
+          varying vec3 vColor;
+          varying float vAlpha;
+          uniform float time;
+          uniform float tensionFactor;
+          uniform float relaxationFactor;
+          uniform float phaseIntensity;
+          
+          void main() {
+            vColor = customColor;
+            vec3 p = position;
+            float d = length(position.xy);
+            
+            // Enhanced movement based on PMR phases
+            float rf = tensionFactor * 0.5 - relaxationFactor * 0.3;
+            p.x += position.x * rf;
+            p.y += position.y * rf;
+            p.z += tensionFactor * (1.0 - d / 6.0) * 2.0;
+            
+            // Enhanced turbulence for relaxation
+            float tAmt = turbulence * (0.3 + relaxationFactor * 0.4);
+            p.x += sin(time * (0.6 + turbulence) + position.z * 3.0) * tAmt;
+            p.y += cos(time * (0.8 + turbulence) + position.x * 3.0) * tAmt;
+            p.z += sin(time * (1.0 + turbulence) + position.y * 3.0) * tAmt * 0.6;
+            
+            // Inner particle special movement
+            if(d < 4.0) {
+              p.z += phaseIntensity * sin(time * 1.5 + d * 4.0) * (4.0 - d) * 0.4;
+            }
+            
+            vAlpha = alpha * (1.0 - length(position) / 6.0) * (0.5 + 0.5 * phaseIntensity);
+            float dyn = size * (1.0 + phaseIntensity * 3.0 * sizeMultiplier);
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_PointSize = dyn * (300.0 / -mv.z);
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D pointTexture;
+          varying vec3 vColor;
+          varying float vAlpha;
+          
+          void main() {
+            vec4 tex = texture2D(pointTexture, gl_PointCoord);
+            gl_FragColor = vec4(vColor, vAlpha * tex.a);
+            if(gl_FragColor.a < 0.05) discard;
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      particles = new THREE.Points(geo, particleMaterial);
+      particles.position.set(0, 0, -4);
+      scene.add(particles);
+    }
+
+    function createEnhancedBodyVisualization(){
+      bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, 0, -4);
+      
+      // Enhanced material with better glow
+      const createBodyMaterial = (color) => new THREE.ShaderMaterial({
+        uniforms: {
+          color: { value: new THREE.Color(color) },
+          time: { value: 0 },
+          intensity: { value: 0.3 },
+          selected: { value: 0.0 }
+        },
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vPosition;
+          uniform float time;
+          uniform float selected;
+          
+          void main() {
+            vNormal = normal;
+            vPosition = position;
+            
+            // Subtle pulsing for selected parts
+            vec3 pos = position;
+            if(selected > 0.5) {
+              pos += normal * sin(time * 4.0) * 0.02 * selected;
+            }
+            
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 color;
+          uniform float intensity;
+          uniform float selected;
+          varying vec3 vNormal;
+          varying vec3 vPosition;
+          
+          void main() {
+            float fresnel = 1.0 - abs(dot(vNormal, vec3(0.0, 0.0, 1.0)));
+            float alpha = (0.2 + fresnel * 0.4) * intensity;
+            
+            // Enhanced glow for selected parts
+            if(selected > 0.5) {
+              alpha *= (1.0 + selected * 0.8);
+            }
+            
+            vec3 finalColor = color;
+            if(selected > 0.5) {
+              finalColor += vec3(0.3) * selected;
+            }
+            
+            gl_FragColor = vec4(finalColor, alpha);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide
+      });
+
+      // Create body parts with enhanced geometry
+      const parts = [
+        { name: 'head', geo: new THREE.SphereGeometry(0.25, 32, 32), pos: [0, 1.5, 0] },
+        { name: 'neck', geo: new THREE.CylinderGeometry(0.1, 0.12, 0.2, 16), pos: [0, 1.2, 0] },
+        { name: 'shoulders', geo: new THREE.BoxGeometry(0.8, 0.15, 0.3), pos: [0, 1.0, 0] },
+        { name: 'leftArm', geo: new THREE.CylinderGeometry(0.08, 0.06, 0.6, 12), pos: [-0.35, 0.7, 0] },
+        { name: 'rightArm', geo: new THREE.CylinderGeometry(0.08, 0.06, 0.6, 12), pos: [0.35, 0.7, 0] },
+        { name: 'leftHand', geo: new THREE.SphereGeometry(0.1, 16, 16), pos: [-0.35, 0.3, 0] },
+        { name: 'rightHand', geo: new THREE.SphereGeometry(0.1, 16, 16), pos: [0.35, 0.3, 0] },
+        { name: 'chest', geo: new THREE.BoxGeometry(0.5, 0.6, 0.25), pos: [0, 0.6, 0] },
+        { name: 'abdomen', geo: new THREE.BoxGeometry(0.45, 0.4, 0.22), pos: [0, 0.1, 0] },
+        { name: 'leftLeg', geo: new THREE.CylinderGeometry(0.1, 0.08, 0.8, 12), pos: [-0.15, -0.5, 0] },
+        { name: 'rightLeg', geo: new THREE.CylinderGeometry(0.1, 0.08, 0.8, 12), pos: [0.15, -0.5, 0] },
+        { name: 'leftFoot', geo: new THREE.BoxGeometry(0.12, 0.05, 0.25), pos: [-0.15, -1.0, 0.05] },
+        { name: 'rightFoot', geo: new THREE.BoxGeometry(0.12, 0.05, 0.25), pos: [0.15, -1.0, 0.05] }
+      ];
+
+      parts.forEach(part => {
+        muscleGroups[part.name] = new THREE.Mesh(part.geo, createBodyMaterial(0x606060));
+        muscleGroups[part.name].position.set(...part.pos);
+        bodyGroup.add(muscleGroups[part.name]);
+      });
+
+      scene.add(bodyGroup);
+    }
+
+    function highlightMuscleGroups(groups, color, intensity = 1.0){
+      // Reset all groups
+      Object.values(muscleGroups).forEach(mesh => {
+        mesh.material.uniforms.color.value.setHex(0x606060);
+        mesh.material.uniforms.intensity.value = 0.3;
+        mesh.material.uniforms.selected.value = 0.0;
+      });
+
+      // Highlight active groups
+      groups.forEach(groupName => {
+        if(muscleGroups[groupName]){
+          muscleGroups[groupName].material.uniforms.color.value.setHex(color);
+          muscleGroups[groupName].material.uniforms.intensity.value = 0.5 + intensity * 0.4;
+          muscleGroups[groupName].material.uniforms.selected.value = intensity;
+        }
+      });
+    }
+
+    function endSession() {
+      isSessionEnding = true;
+      
+      document.getElementById('status').innerHTML = "Session Complete!<br>Great job relaxing!";
+      document.getElementById('progress-indicator').style.display = 'none';
+      document.getElementById('phase-name').textContent = 'Complete';
+      document.getElementById('timer-display').style.display = 'none';
+      
+      // Fade out visuals
+      const fadeOutVisuals = () => {
+        const fadeStep = 0.02;
+        let opacity = 1.0;
+        
+        const fadeInterval = setInterval(() => {
+          opacity -= fadeStep;
+          
+          if (opacity <= 0) {
+            clearInterval(fadeInterval);
+            if (renderer.xr.getSession()) {
+              renderer.xr.getSession().end().catch(err => console.error("Error ending XR session:", err));
+            }
+            renderer.setAnimationLoop(null);
+          } else {
+            if (glowMaterial) glowMaterial.uniforms.intensity.value = opacity * 0.6;
+            if (particleMaterial) particleMaterial.uniforms.phaseIntensity.value = opacity;
+          }
+        }, 50);
+      };
+      
+      fadeOutVisuals();
+    }
+
+    function render(){
+      const now = clock.getElapsedTime();
+      const elapsed = now - sessionStartTime;
+
+      // Check if all steps are complete
+      if(currentStep >= pmrSteps.length && sessionActive){
+        sessionActive = false;
+        endSession();
+        return;
+      }
+
+      if(!sessionActive) return;
+
+      const step = pmrSteps[currentStep];
+      const stepElapsed = now - stepStartTime;
+
+      // Phase management
+      if(cyclePhase === 'instruction' && stepElapsed > 3){
+        cyclePhase = 'tense';
+        stepStartTime = now;
+      } else if(cyclePhase === 'tense' && stepElapsed > step.tenseDuration){
+        cyclePhase = 'relax';
+        stepStartTime = now;
+      } else if(cyclePhase === 'relax' && stepElapsed > step.relaxDuration){
+        currentStep++;
+        cyclePhase = 'instruction';
+        stepStartTime = now;
+      }
+
+      // Update visual elements based on phase
+      let tensionFactor = 0, relaxationFactor = 0, phaseIntensity = 0.5;
+
+      if(cyclePhase === 'instruction'){
+        document.getElementById('status').innerHTML = `${step.name}<br>${step.instruction}`;
+        document.getElementById('phase-name').textContent = 'Prepare';
+        document.getElementById('timer-display').textContent = 'Get ready...';
+        highlightMuscleGroups(step.groups, step.color, 0.5);
+        glowMaterial.uniforms.color.value.setStyle(step.glowColor);
+        glowMaterial.uniforms.phase.value = 0.5;
+        phaseIntensity = 0.5;
+      } else if(cyclePhase === 'tense'){
+        document.getElementById('status').innerHTML = `TENSE<br>Hold the tension...`;
+        document.getElementById('phase-name').textContent = 'TENSE';
+        const remaining = Math.ceil(step.tenseDuration - stepElapsed);
+        document.getElementById('timer-display').textContent = `${remaining} seconds`;
+        const pulse = 0.7 + 0.3 * Math.sin(now * 4);
+        highlightMuscleGroups(step.groups, step.color, pulse);
+        glowMaterial.uniforms.color.value.setStyle(step.glowColor);
+        glowMaterial.uniforms.phase.value = 2.0;
+        tensionFactor = pulse;
+        phaseIntensity = pulse;
+      } else if(cyclePhase === 'relax'){
+        document.getElementById('status').innerHTML = `RELAX<br>Let go completely...`;
+        document.getElementById('phase-name').textContent = 'RELAX';
+        const remaining = Math.ceil(step.relaxDuration - stepElapsed);
+        document.getElementById('timer-display').textContent = `${remaining} seconds`;
+        const fade = Math.max(0.3, 1.0 - stepElapsed / step.relaxDuration);
+        highlightMuscleGroups(step.groups, 0xa3ddff, fade);
+        glowMaterial.uniforms.color.value.setStyle('#a3ddff');
+        glowMaterial.uniforms.phase.value = 0.3;
+        relaxationFactor = 1.0 - fade;
+        phaseIntensity = fade;
+      }
+
+      // Update progress
+      const totalProgress = (currentStep + (stepElapsed / (step.tenseDuration + step.relaxDuration + 3))) / pmrSteps.length;
+      document.getElementById('progress-bar').style.width = `${Math.min(100, totalProgress * 100)}%`;
+
+      // Update shader uniforms
+      const time = now;
+      
+      if(particleMaterial){
+        particleMaterial.uniforms.time.value = time;
+        particleMaterial.uniforms.tensionFactor.value = tensionFactor;
+        particleMaterial.uniforms.relaxationFactor.value = relaxationFactor;
+        particleMaterial.uniforms.phaseIntensity.value = phaseIntensity;
+      }
+
+      if(glowMaterial){
+        glowMaterial.uniforms.time.value = time;
+        glowMaterial.uniforms.intensity.value = 0.5 + phaseIntensity * 0.3;
+        
+        // Scale glow based on phase
+        const glowScale = 1 + 0.3 * phaseIntensity;
+        glowMesh.scale.set(glowScale, glowScale, 1);
+      }
+
+      // Update body part materials
+      Object.values(muscleGroups).forEach(mesh => {
+        if(mesh.material.uniforms){
+          mesh.material.uniforms.time.value = time;
+        }
+      });
+
+      // Gentle rotation animations
+      if(particles){
+        particles.rotation.z += 0.005;
+        particles.rotation.y += 0.003;
+      }
+
+      if(bodyGroup){
+        bodyGroup.rotation.y += 0.002;
+      }
+
+      renderer.render(scene, camera);
+    }
+  </script>
+</body>
+</html>
